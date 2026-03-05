@@ -6,10 +6,11 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-//recyclerview的适配器
+// recyclerview的适配器
 class MusicAdapter(
     private val musicList: List<Music>,
-    private val onItemClick: (Music) -> Unit
+    private val isHistory: Boolean = false, // 第二个参数：是否是历史列表
+    private val onItemClick: (Music) -> Unit // 第三个参数：点击回调
 ) : RecyclerView.Adapter<MusicAdapter.MusicViewHolder>() {
 
     private var currentPlayingPosition: Int = -1
@@ -29,28 +30,28 @@ class MusicAdapter(
     override fun onBindViewHolder(holder: MusicViewHolder, position: Int) {
         val music = musicList[position]
 
-        holder.musicId.text = (position + 1).toString()
+        // 历史列表隐藏序号，主列表正常显示
+        if (isHistory) {
+            holder.musicId.visibility = View.GONE
+        } else {
+            holder.musicId.text = (position + 1).toString()
+            holder.itemView.alpha = if (position == currentPlayingPosition) 1.0f else 0.6f
+        }
+
         holder.musicName.text = music.name
         holder.musicArtist.text = music.artist
 
-        // 当前播放高亮
-        if (position == currentPlayingPosition) {
-            holder.itemView.alpha = 1.0f
-        } else {
-            holder.itemView.alpha = 0.6f
-        }
-
         holder.itemView.setOnClickListener {
-            // 1. 记录旧的播放位置
-            val oldPosition = currentPlayingPosition
-            // 2. 更新新的播放位置
-            currentPlayingPosition = holder.adapterPosition
-            // 3. 只刷新旧位置和新位置的条目（替代 notifyDataSetChanged()）
-            if (oldPosition != -1) {
-                notifyItemChanged(oldPosition) // 刷新旧播放条目（恢复透明度）
+            // 仅主列表处理高亮
+            if (!isHistory) {
+                val oldPosition = currentPlayingPosition
+                currentPlayingPosition = holder.adapterPosition
+                if (oldPosition != -1) {
+                    notifyItemChanged(oldPosition)
+                }
+                notifyItemChanged(currentPlayingPosition)
             }
-            notifyItemChanged(currentPlayingPosition) // 刷新新播放条目（高亮）
-            // 4. 回调播放
+            // 执行点击回调
             onItemClick(music)
         }
     }

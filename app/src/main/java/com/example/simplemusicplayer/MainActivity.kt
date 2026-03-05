@@ -1,5 +1,8 @@
 package com.example.simplemusicplayer
 
+// 1. 补充所有缺失的导入（核心修复）
+import android.content.Context
+import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -8,67 +11,137 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.SeekBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 
-class MainActivity  :AppCompatActivity(){
-    private lateinit var recyclerView:RecyclerView
-    private lateinit var playercontainer:LinearLayout
-    private lateinit var musiccover:ImageView
-    private lateinit var musicinfo:TextView
-    private lateinit var btnprev:ImageButton
-    private lateinit var btnpause:ImageButton
-    private lateinit var btnnext:ImageButton
+class MainActivity : AppCompatActivity() {
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var playercontainer: LinearLayout
+    private lateinit var musiccover: ImageView
+    private lateinit var musicinfo: TextView
+    private lateinit var btnprev: ImageButton
+    private lateinit var btnpause: ImageButton
+    private lateinit var btnnext: ImageButton
     private lateinit var audioSeekBar: SeekBar
 
-
+    // 历史列表相关
+    private lateinit var btnHistory: ImageButton
+    private lateinit var historyContainer: LinearLayout
+    private lateinit var historyRecyclerView: RecyclerView
+    private lateinit var tvClearHistory: TextView
+    private lateinit var tvCloseHistory: TextView
+    private lateinit var historyAdapter: MusicAdapter // 复用原有MusicAdapter
     private var mediaPlayer: MediaPlayer? = null
 
-    private lateinit var adapter:MusicAdapter
-    private val musiclist=mutableListOf<Music>()
-    private var currentPosition=-1
+    private lateinit var adapter: MusicAdapter
+    private val musiclist = mutableListOf<Music>()
+    private var currentPosition = -1
     private var isPlaying = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val updateSeekBarRunnable = object : Runnable {
         override fun run() {
             if (isPlaying && mediaPlayer != null) {
-                // 实时获取播放进度并更新进度条
                 val currentProgress = mediaPlayer!!.currentPosition
                 audioSeekBar.progress = currentProgress
-                // 每隔100毫秒更新一次，保证流畅度
                 handler.postDelayed(this, 100)
             }
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?){
-        super.onCreate(savedInstanceState)//启动页面
+    // ---------------------- 历史记录核心方法 ----------------------
+    private lateinit var sp: SharedPreferences
+    private val GSON = Gson()
+    private val HISTORY_KEY = "music_play_history"
+    private val MAX_HISTORY_COUNT = 50
+
+    // 初始化SharedPreferences
+    private fun initHistoryStorage() {
+        sp = getSharedPreferences("MusicPlayerSP", Context.MODE_PRIVATE)
+    }
+
+    // 添加播放历史（去重+排序）
+    private fun addPlayHistory(music: Music) {
+        val historyList = getPlayHistory().toMutableList()
+        historyList.removeAll { it.id == music.id } // 去重
+        val newMusic = music.copy(playTime = System.currentTimeMillis()) // 更新播放时间
+        historyList.add(0, newMusic) // 最新的在最前面
+        if (historyList.size > MAX_HISTORY_COUNT) {
+            historyList.removeLast() // 限制条数
+        }
+        sp.edit().putString(HISTORY_KEY, GSON.toJson(historyList)).apply() // 持久化
+    }
+
+    // 获取播放历史
+    private fun getPlayHistory(): List<Music> {
+        val historyStr = sp.getString(HISTORY_KEY, "")
+        return if (historyStr.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            val type = object : TypeToken<List<Music>>() {}.type
+            GSON.fromJson(historyStr, type)
+        }
+    }
+
+    // 清空播放历史
+    private fun clearPlayHistory() {
+        sp.edit().remove(HISTORY_KEY).apply()
+        showToast("已清空播放历史")
+    }
+
+    // 删除单条历史（可选）
+    private fun deleteHistory(musicId: Int) {
+        val historyList = getPlayHistory().toMutableList()
+        historyList.removeAll { it.id == musicId }
+        sp.edit().putString(HISTORY_KEY, GSON.toJson(historyList)).apply()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         initViews()
+        initHistoryStorage() // 2. 补充调用：初始化历史存储（核心修复）
         initData()
         setupListeners()
     }
 
-    private fun initViews(){
-        recyclerView=findViewById(R.id.music_list)
-        playercontainer=findViewById(R.id.player_container)
-        musiccover=findViewById(R.id.music_cover)
-        musicinfo=findViewById(R.id.music_info)
-        btnprev=findViewById(R.id.btn_prev)
-        btnpause=findViewById(R.id.btn_pause)
-        btnnext=findViewById(R.id.btn_next)
+    private fun initViews() {
+        recyclerView = findViewById(R.id.music_list)
+        playercontainer = findViewById(R.id.player_container)
+        musiccover = findViewById(R.id.music_cover)
+        musicinfo = findViewById(R.id.music_info)
+        btnprev = findViewById(R.id.btn_prev)
+        btnpause = findViewById(R.id.btn_pause)
+        btnnext = findViewById(R.id.btn_next)
         audioSeekBar = findViewById(R.id.audio_seek_bar)
-        recyclerView.layoutManager=LinearLayoutManager(this)
+
+        // 历史播放相关控件
+        btnHistory = findViewById(R.id.btn_history)
+        historyContainer = findViewById(R.id.history_container)
+        historyRecyclerView = findViewById(R.id.history_recycler_view)
+        tvClearHistory = findViewById(R.id.tv_clear_history)
+        tvCloseHistory = findViewById(R.id.tv_close_history)
+
+        // 历史列表布局
+        historyRecyclerView.layoutManager = LinearLayoutManager(this)
+        historyAdapter = MusicAdapter(emptyList(), true) { music ->
+            playMusic(music)
+            historyContainer.visibility = View.GONE
+        }
+        historyRecyclerView.adapter = historyAdapter
+
+        // 主列表布局
+        recyclerView.layoutManager = LinearLayoutManager(this)
     }
 
     private fun initData() {
-
         musiclist.apply {
             add(Music(
                 id = 1,
@@ -93,11 +166,12 @@ class MainActivity  :AppCompatActivity(){
             ))
         }
 
-        adapter=MusicAdapter(musiclist){music->
+        adapter = MusicAdapter(musiclist) { music ->
             playMusic(music)
         }
+        recyclerView.adapter = adapter
 
-        recyclerView.adapter=adapter
+        // 预加载第一首歌（可选）
         if (musiclist.isNotEmpty()) {
             val firstMusic = musiclist[0]
             try {
@@ -109,55 +183,82 @@ class MainActivity  :AppCompatActivity(){
                     assetFileDescriptor.length
                 )
                 assetFileDescriptor.close()
-                mediaPlayer?.prepareAsync() // 异步准备，不阻塞UI
+                mediaPlayer?.prepareAsync()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
     }
 
-    private fun setupListeners(){
-        btnprev.setOnClickListener{
-            playPrevious()
+    private fun setupListeners() {
+        // 上一曲/暂停/下一曲
+        btnprev.setOnClickListener { playPrevious() }
+        btnpause.setOnClickListener { playPause() }
+        btnnext.setOnClickListener { playNext() }
+
+        // 历史按钮监听
+        btnHistory.setOnClickListener {
+            if (historyContainer.visibility == View.VISIBLE) {
+                historyContainer.visibility = View.GONE
+            } else {
+                val historyList = getPlayHistory()
+                if (historyList.isEmpty()) {
+                    showToast("暂无播放历史")
+                } else {
+                    historyAdapter = MusicAdapter(historyList, true) { music ->
+                        playMusic(music)
+                        historyContainer.visibility = View.GONE
+                    }
+                    historyRecyclerView.adapter = historyAdapter
+                    historyContainer.visibility = View.VISIBLE
+                }
+            }
         }
-        btnpause.setOnClickListener(){
-            playPause()
+
+        // 清空历史
+        tvClearHistory.setOnClickListener {
+            clearPlayHistory()
+            historyAdapter = MusicAdapter(emptyList(), true) { music ->
+                playMusic(music)
+            }
+            historyRecyclerView.adapter = historyAdapter
+            historyContainer.visibility = View.GONE
         }
-        btnnext.setOnClickListener(){
-            playNext()
+
+        // 关闭历史弹窗
+        tvCloseHistory.setOnClickListener {
+            historyContainer.visibility = View.GONE
         }
-        // 新增：进度条拖动监听（支持手动跳播）
+
+        // 进度条拖动监听
         audioSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                // 仅当用户手动拖动时，才跳转到对应进度
                 if (fromUser && mediaPlayer != null) {
                     mediaPlayer!!.seekTo(progress)
                 }
             }
-
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
-        //控制歌曲-歌手 跑马灯效果
-        playercontainer.setOnClickListener(){
-            musicinfo.isSelected=!musicinfo.isSelected
+
+        // 跑马灯效果
+        playercontainer.setOnClickListener {
+            musicinfo.isSelected = !musicinfo.isSelected
         }
     }
 
-    //播放音乐函数 作用是 先找到这首歌在列表里面的id，然后进行底部区域的更新，并且显示底部区域？？？？
-    private fun playMusic(music:Music){
-        currentPosition=musiclist.indexOfFirst{it.id==music.id}
+    // 播放音乐核心方法
+    private fun playMusic(music: Music) {
+        currentPosition = musiclist.indexOfFirst { it.id == music.id }
         handler.removeCallbacks(updateSeekBarRunnable)
-        // 核心修改：复用MediaPlayer，不重复释放/创建
+
         if (mediaPlayer == null) {
-            mediaPlayer = MediaPlayer() // 空构造，不立即加载资源
+            mediaPlayer = MediaPlayer()
         } else {
-            mediaPlayer?.reset() // 重置播放器，保留对象
+            mediaPlayer?.reset()
         }
 
-        // 异步设置数据源+准备，避免UI线程阻塞
         try {
-            // 从raw资源获取数据源
             val assetFileDescriptor = resources.openRawResourceFd(music.audioResId)
             mediaPlayer?.setDataSource(
                 assetFileDescriptor.fileDescriptor,
@@ -166,18 +267,15 @@ class MainActivity  :AppCompatActivity(){
             )
             assetFileDescriptor.close()
 
-            // 异步准备（关键：避免主线程阻塞）
             mediaPlayer?.prepareAsync()
             mediaPlayer?.setOnPreparedListener { mp ->
-                // 准备完成后再播放，无延迟
                 mp.start()
                 isPlaying = true
-                // 设置进度条最大值
                 audioSeekBar.max = mp.duration
-                // 更新UI+启动进度条
                 updatePlayerUI()
                 playercontainer.visibility = View.VISIBLE
                 handler.postDelayed(updateSeekBarRunnable, 100)
+                addPlayHistory(music) // 播放成功后记录历史
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -185,24 +283,29 @@ class MainActivity  :AppCompatActivity(){
         }
     }
 
-    private fun playPrevious(){
+    // 上一曲
+    private fun playPrevious() {
         if (musiclist.isEmpty()) return
-        if (currentPosition==0){
+        if (currentPosition == 0) {
             showToast("当前已经是第一首歌")
             return
         }
         currentPosition--
         playMusic(musiclist[currentPosition])
     }
-    private fun playNext(){
+
+    // 下一曲
+    private fun playNext() {
         if (musiclist.isEmpty()) return
-        if (currentPosition>=musiclist.size-1){
+        if (currentPosition >= musiclist.size - 1) {
             showToast("当前已经是最后一首歌")
             return
         }
         currentPosition++
         playMusic(musiclist[currentPosition])
     }
+
+    // 暂停/播放切换
     private fun playPause() {
         if (currentPosition < 0 || mediaPlayer == null) {
             showToast("请先选择一首歌")
@@ -221,21 +324,22 @@ class MainActivity  :AppCompatActivity(){
         updatePlayerUI()
     }
 
-
-    private fun updatePlayerUI(){
-        val music=musiclist[currentPosition]
+    // 更新播放UI
+    private fun updatePlayerUI() {
+        val music = musiclist[currentPosition]
         musiccover.setImageResource(music.cover)
-        musicinfo.text="${music.name} - ${music.artist}"
-        musicinfo.isSelected=true
-        btnpause.setImageResource(
-            if (isPlaying) R.drawable.play else R.drawable.pause
-        )
+        musicinfo.text = "${music.name} - ${music.artist}"
+        musicinfo.isSelected = true
+        btnpause.setImageResource(if (isPlaying) R.drawable.play else R.drawable.pause)
     }
+
+    // 吐司提示
     private fun showToast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    override fun onDestroy(){
+    // 销毁时释放资源
+    override fun onDestroy() {
         super.onDestroy()
         mediaPlayer?.release()
         mediaPlayer = null

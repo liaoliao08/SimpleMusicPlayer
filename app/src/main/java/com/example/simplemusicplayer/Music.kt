@@ -7,5 +7,6 @@ data class Music(
     val name: String,
     val artist: String,
     val cover: Int = R.drawable.player,
-    val audioResId: Int
+    val audioResId: Int,
+    val playTime: Long = System.currentTimeMillis()
 )
